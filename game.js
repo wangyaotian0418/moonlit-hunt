@@ -4,10 +4,12 @@ const canvas = $('arena'), c = canvas.getContext('2d')
 const tau = Math.PI*2, rand = Math.random
 const keys = new Set()
 let state='home', audio, muted=false, best=0, stick, touch=false
-let W,H,scale,p,enemies,shots,drops,fx,time,kills,spawn,boss,nextVolley,flash
+let W,H,scale,p,enemies,shots,drops,fx,time,kills,spawn,boss,nextVolley,flash,warning
+const BOSS_WARNING_TIME=.7,BOSS_VOLLEY_INTERVAL=2.6,BOSS_VOLLEY_COUNT=16,BOSS_SHOT_SPEED=155,BOSS_SHOT_LIFE=5
 try { best=Number(localStorage.moonKills)||0 } catch {}
 function home(){
   state='home'
+  warning=null
   $('home').hidden=$('dialog').hidden=false
   $('dialog').hidden=$('pause').hidden=$('dash').hidden=true
   $('record').textContent='🏆　最高击杀　'+best
@@ -46,6 +48,7 @@ function start(){
   enemies=[]; shots=[]; drops=[]; fx=[]
   kills=time=spawn=flash=nextVolley=0
   boss=null
+  warning=null
   for(let i=0;i<12;i++) addEnemy(i*tau/12,215+rand()*130,0)
   play()
   beep(520)
@@ -82,6 +85,7 @@ $('pause').onclick=pause
 function clock(t){return [Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')}
 function stats(){return '<p>'+clock(time)+'　 ·　击杀 '+kills+'　 ·　等级 '+p.level+'</p>'}
 function end(win){
+  warning=null
   beep(win?880:92,.45)
   modal('end',win?'黎明降临':time>=180?'魔王仍在':'倒在月下',stats(),[['再来一局',start],['返回主界面',home]])
 }
@@ -176,7 +180,7 @@ function hurt(m,dmg){
     kills++
     burst(m,m.color,9)
     drops.push({x:m.x,y:m.y,value:rand()<.032?-1:m.type===2?4:1})
-    if(m===boss)boss=null
+    if(m===boss){boss=null;warning=null}
   }
 }
 function update(dt){
@@ -205,12 +209,14 @@ function update(dt){
     boss=addEnemy(0,Math.min(400,W/2+30),3)
     nextVolley=152
   }
+  if(boss&&!warning&&time>=nextVolley-BOSS_WARNING_TIME){
+    const base=angle(boss,p)
+    warning={angles:Array.from({length:BOSS_VOLLEY_COUNT},(_,j)=>base+j*tau/BOSS_VOLLEY_COUNT)}
+  }
   if(boss&&time>=nextVolley){
-    nextVolley=time+2.6
-    for(let j=0;j<16;j++){
-      const a=angle(boss,p)+j*tau/16
-      shots.push({x:boss.x,y:boss.y,a,life:5,evil:true})
-    }
+    nextVolley=time+BOSS_VOLLEY_INTERVAL
+    for(const a of warning.angles)shots.push({x:boss.x,y:boss.y,a,life:BOSS_SHOT_LIFE,evil:true})
+    warning=null
   }
   let nearest=null,range=Infinity
   for(const m of enemies){
@@ -243,7 +249,7 @@ function update(dt){
   }
   for(const s of shots){
     s.life-=dt
-    const step=dt*(s.evil?155:570)
+    const step=dt*(s.evil?BOSS_SHOT_SPEED:570)
     s.x+=Math.cos(s.a)*step
     s.y+=Math.sin(s.a)*step
     if(s.evil){
@@ -359,6 +365,62 @@ function field(){
       }
     }
 }
+function bossWarning(){
+  if(!boss||!warning)return
+  const remain=Math.max(0,nextVolley-time)
+  const alpha=.32+.5*(1-remain/BOSS_WARNING_TIME)
+  const range=BOSS_SHOT_SPEED*BOSS_SHOT_LIFE
+  c.save()
+  c.strokeStyle='rgba(255,64,96,'+alpha+')'
+  c.lineWidth=3
+  c.setLineDash([16,11])
+  c.beginPath()
+  for(const a of warning.angles){
+    c.moveTo(boss.x,boss.y)
+    c.lineTo(boss.x+Math.cos(a)*range,boss.y+Math.sin(a)*range)
+  }
+  c.stroke()
+  c.setLineDash([])
+  c.lineWidth=4
+  c.beginPath()
+  c.arc(boss.x,boss.y,54,0,tau)
+  c.stroke()
+  c.restore()
+}
+function bossEdgeIndicator(){
+  if(!boss)return
+  const x=boss.x-p.x+W/2,y=boss.y-p.y+H/2
+  if(x>=-boss.r&&x<=W+boss.r&&y>=-boss.r&&y<=H+boss.r)return
+  // 安全矩形：避开顶部 HUD（状态框/血条/右上按钮）与下方冲刺键。
+  // CSS 像素尺寸的按钮换算到游戏坐标需除以 scale，小屏时自动加大内缩。
+  const left=34,right=W-34
+  const top=Math.min(Math.max(140,.035*H+44/scale+28),H/2-40)
+  const bottom=Math.max(.94*H-76/scale-28,H/2+40)
+  const dx=boss.x-p.x,dy=boss.y-p.y
+  let t=Infinity
+  if(dx>0)t=Math.min(t,(right-W/2)/dx)
+  else if(dx<0)t=Math.min(t,(left-W/2)/dx)
+  if(dy>0)t=Math.min(t,(bottom-H/2)/dy)
+  else if(dy<0)t=Math.min(t,(top-H/2)/dy)
+  const ex=W/2+dx*t,ey=H/2+dy*t
+  disc(ex,ey,24,'#14081fdd')
+  c.save()
+  c.translate(ex,ey)
+  c.rotate(Math.atan2(dy,dx))
+  c.fillStyle='#ff405f'
+  c.strokeStyle='#ffffff'
+  c.lineWidth=3
+  c.lineJoin='round'
+  c.beginPath()
+  c.moveTo(20,0)
+  c.lineTo(-14,-15)
+  c.lineTo(-7,0)
+  c.lineTo(-14,15)
+  c.closePath()
+  c.fill()
+  c.stroke()
+  c.restore()
+}
 function draw(){
   c.save()
   c.translate(W/2-p.x,H/2-p.y)
@@ -392,6 +454,7 @@ function draw(){
     c.restore()
   }
   for(const f of fx)box(f.x,f.y,5,5,f.color)
+  bossWarning()
   for(const s of shots){
     c.save()
     c.translate(s.x,s.y)
@@ -437,6 +500,7 @@ function draw(){
     box(W/2-150,100,300*boss.hp/types[3][0],9,'#fc4261')
     label('暗月魔王',W/2,91,18,'#ffa4ae')
   }
+  bossEdgeIndicator()
   if(stick){
     disc(stick.x,stick.y,55,'#ffffff28')
     const a=Math.atan2(stick.dy,stick.dx),d=Math.min(44,Math.hypot(stick.dx,stick.dy))
